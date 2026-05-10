@@ -219,8 +219,13 @@ def load_data():
 
     panel = pd.read_csv(PANEL_FILE)
 
-    # Identify feature columns (exclude target, economy code, year)
-    exclude_cols = {TARGET, 'economy', 'year', TREATMENT_VAR}
+    # Identify feature columns
+    # Exclude: target, economy code, year, treatment var, and near-duplicate of target
+    # gdp_growth ≈ gdp_per_capita_growth + population_growth, so including it
+    # would make prediction trivially easy (data leakage).
+    # population_growth is also excluded for the same reason.
+    exclude_cols = {TARGET, 'economy', 'year', TREATMENT_VAR,
+                    'gdp_growth', 'population_growth'}
     feature_cols = [c for c in panel.columns if c not in exclude_cols]
 
     feature_info = {
@@ -348,7 +353,8 @@ def get_feature_info():
         sys.exit(1)
 
     panel = pd.read_csv(PANEL_FILE)
-    exclude_cols = {TARGET, 'economy', 'year', TREATMENT_VAR}
+    exclude_cols = {TARGET, 'economy', 'year', TREATMENT_VAR,
+                    'gdp_growth', 'population_growth'}
     feature_cols = [c for c in panel.columns if c not in exclude_cols]
 
     return {
