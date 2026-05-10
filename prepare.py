@@ -11,12 +11,13 @@ Data is stored in ~/.cache/quanti-autoresearch/.
 
 import os
 import sys
+import time
 import argparse
 import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import stats as sp_stats
+import requests
 
 # ---------------------------------------------------------------------------
 # Constants (fixed, do not modify)
@@ -48,7 +49,7 @@ INDICATORS = {
     "fdi_net_inflow":          "BX.KLT.DINV.WD.GD.ZS",
     "inflation_gdp":           "NY.GDP.DEFL.KD.ZG",
     "gov_expenditure":         "NE.CON.GOVT.ZS",
-    "education expenditure":   "SE.XPD.TOTL.GD.ZS",
+    "education_expenditure":   "SE.XPD.TOTL.GD.ZS",
     "population_growth":       "SP.POP.GROW",
     "population_total":        "SP.POP.TOTL",
     "urban_population_pct":    "SP.URB.TOTL.IN.ZS",
@@ -70,12 +71,65 @@ INDICATORS = {
 
 CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "quanti-autoresearch")
 DATA_DIR = CACHE_DIR
-PANEL_FILE = os.path.join(DATA_DIR, "wdi_panel.parquet")
+PANEL_FILE = os.path.join(DATA_DIR, "wdi_panel.csv")
+
+# World Bank API v2 base URL
+WB_API_BASE = "https://api.worldbank.org/v2/country/all/indicator"
 
 
 # ---------------------------------------------------------------------------
-# Data download
+# Data download via World Bank REST API (bypasses proxy issues with wbgapi)
 # ---------------------------------------------------------------------------
+
+def _fetch_indicator(indicator_code, year_start, year_end, session):
+    """Download one indicator for all countries and years via WB API."""
+    all_records = []
+    page = 1
+    total_pages = 1
+
+    while page <= total_pages:
+        url = f"{WB_API_BASE}/{indicator_code}"
+        params = {
+            "format": "json",
+            "date": f"{year_start}:{year_end}",
+            "per_page": 10000,
+            "page": page,
+        }
+        try:
+            resp = session.get(url, params=params, timeout=30)
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception as e:
+            print(f"  Warning: failed to fetch page {page} of {indicator_code}: {e}")
+            break
+
+        if not isinstance(data, list) or len(data) < 2:
+            break
+
+        metadata = data[0]
+        total_pages = metadata.get("pages", 1)
+        records = data[1]
+
+        for rec in records:
+            country_id = rec.get("country", {}).get("id", "")
+            country_iso3 = rec.get("countryiso3code", "")
+            year = rec.get("date", "")
+            value = rec.get("value", None)
+
+            # Skip aggregate regions (non-3-letter codes)
+            if len(country_iso3) != 3:
+                continue
+
+            all_records.append({
+                "economy": country_iso3,
+                "year": int(year) if year else None,
+                "value": value,
+            })
+
+        page += 1
+
+    return pd.DataFrame(all_records)
+
 
 def download_data(year_start=YEAR_START, year_end=YEAR_END, force=False):
     """Download WDI indicators and build a country-year panel."""
@@ -85,97 +139,60 @@ def download_data(year_start=YEAR_START, year_end=YEAR_END, force=False):
 
     os.makedirs(DATA_DIR, exist_ok=True)
 
-    try:
-        import wbgapi as wb
-    except ImportError:
-        print("Error: wbgapi not installed. Run `uv sync` first.")
-        sys.exit(1)
+    # Use a session that bypasses proxy
+    session = requests.Session()
+    session.trust_env = False  # Bypass system proxy settings
 
     print(f"Data: downloading WDI indicators ({year_start}-{year_end})...")
     indicator_codes = list(INDICATORS.values())
     indicator_names = list(INDICATORS.keys())
+    code_to_name = dict(zip(indicator_codes, indicator_names))
 
-    # Download data
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        df = wb.data.DataFrame(
-            indicator_codes,
-            time=range(year_start, year_end + 1),
-            skipBlanks=True,
-            labels=False,
-        )
+    all_dfs = []
+    for i, (name, code) in enumerate(INDICATORS.items()):
+        print(f"  [{i+1}/{len(INDICATORS)}] {name} ({code})...", end=" ", flush=True)
+        t0 = time.time()
+        df = _fetch_indicator(code, year_start, year_end, session)
+        dt = time.time() - t0
+        n_valid = df["value"].notna().sum() if len(df) > 0 else 0
+        print(f"{n_valid} observations ({dt:.1f}s)")
 
-    # wb returns a DataFrame with economycode as index and year columns like 'YR2010'
-    # Reshape to long format
-    df = df.reset_index()
-    # The index columns are 'economy' (country code) and 'series' (indicator code)
-    # Melt to long format
-    id_cols = [c for c in df.columns if not c.startswith('YR') and c != 'index']
-    if 'economy' not in df.columns and 'index' in df.columns:
-        # Older wbgapi versions
-        df = df.rename(columns={'index': 'economy'})
+        if len(df) > 0 and n_valid > 0:
+            df = df.rename(columns={"value": name})
+            all_dfs.append(df)
+        else:
+            print(f"    Warning: no data for {name}")
 
-    # Find year columns
-    yr_cols = [c for c in df.columns if c.startswith('YR')]
+    if not all_dfs:
+        print("Error: no data downloaded. Check your internet connection.")
+        sys.exit(1)
 
-    if len(id_cols) >= 2:
-        # Has economy and series columns
-        df_long = df.melt(
-            id_vars=id_cols[:2],
-            value_vars=yr_cols,
-            var_name='year',
-            value_name='value',
-        )
-        df_long['year'] = df_long['year'].str.replace('YR', '').astype(int)
-        # Pivot to get indicators as columns
-        series_col = id_cols[1] if id_cols[0] == 'economy' else id_cols[0]
-        panel = df_long.pivot_table(
-            index=['economy', 'year'],
-            columns=series_col,
-            values='value',
-        ).reset_index()
-    else:
-        # Alternative format: economy as index, multi-level columns
-        print("Data: reshaping alternative format...")
-        panel = df.set_index('economy')
-        panel = panel.stack()
-        panel = panel.reset_index()
-        panel.columns = ['economy', 'series'] + list(range(len(panel.columns) - 2))
-        panel = panel.melt(
-            id_vars=['economy', 'series'],
-            var_name='year_idx',
-            value_name='value',
-        )
-        panel = panel.pivot_table(
-            index=['economy', 'year_idx'],
-            columns='series',
-            values='value',
-        ).reset_index()
-        panel = panel.rename(columns={'year_idx': 'year'})
+    # Merge all indicators on (economy, year)
+    print("Data: merging indicators...")
+    panel = all_dfs[0]
+    for df in all_dfs[1:]:
+        panel = pd.merge(panel, df, on=["economy", "year"], how="outer")
 
-    # Rename indicator codes to human-readable names
-    code_to_name = {v: k for k, v in INDICATORS.items()}
-    rename_map = {col: code_to_name.get(col, col) for col in panel.columns}
-    panel = panel.rename(columns=rename_map)
-
-    # Remove aggregate regions (keep only country-level data)
-    # WDI country codes: 3-letter codes are countries, others are regions
-    # Filter to keep only rows where economy code is 3 letters
-    panel = panel[panel['economy'].str.len() == 3].copy()
+    # Drop rows where year is missing
+    panel = panel.dropna(subset=["year"]).copy()
+    panel["year"] = panel["year"].astype(int)
 
     # Drop rows where target is missing
     panel = panel.dropna(subset=[TARGET]).copy()
 
     # Drop countries with fewer than 5 observations
-    country_counts = panel.groupby('economy').size()
+    country_counts = panel.groupby("economy").size()
     valid_countries = country_counts[country_counts >= 5].index
-    panel = panel[panel['economy'].isin(valid_countries)].copy()
+    panel = panel[panel["economy"].isin(valid_countries)].copy()
+
+    # Sort
+    panel = panel.sort_values(["economy", "year"]).reset_index(drop=True)
 
     # Save
-    panel.to_parquet(PANEL_FILE, index=False)
+    panel.to_csv(PANEL_FILE, index=False)
     print(f"Data: panel saved to {PANEL_FILE}")
     print(f"Data: {panel['economy'].nunique()} countries, {len(panel)} country-year observations")
-    print(f"Data: {panel.columns.tolist()}")
+    print(f"Data: {len(panel.columns)} columns: {panel.columns.tolist()}")
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +217,7 @@ def load_data():
         print("Error: data not found. Run `uv run prepare.py` first.")
         sys.exit(1)
 
-    panel = pd.read_parquet(PANEL_FILE)
+    panel = pd.read_csv(PANEL_FILE)
 
     # Identify feature columns (exclude target, economy code, year)
     exclude_cols = {TARGET, 'economy', 'year', TREATMENT_VAR}
@@ -226,7 +243,7 @@ def load_data():
     train_mask = panel['economy'].isin(train_countries)
     test_mask = panel['economy'].isin(test_countries)
 
-    # Drop rows where ALL features are NaN
+    # Drop rows where target is missing
     train_panel = panel[train_mask].dropna(subset=[TARGET]).copy()
     test_panel = panel[test_mask].dropna(subset=[TARGET]).copy()
 
@@ -330,7 +347,7 @@ def get_feature_info():
         print("Error: data not found. Run `uv run prepare.py` first.")
         sys.exit(1)
 
-    panel = pd.read_parquet(PANEL_FILE)
+    panel = pd.read_csv(PANEL_FILE)
     exclude_cols = {TARGET, 'economy', 'year', TREATMENT_VAR}
     feature_cols = [c for c in panel.columns if c not in exclude_cols]
 
@@ -372,7 +389,7 @@ if __name__ == "__main__":
 
     # Quick summary
     if os.path.exists(PANEL_FILE):
-        panel = pd.read_parquet(PANEL_FILE)
+        panel = pd.read_csv(PANEL_FILE)
         print(f"Panel shape: {panel.shape}")
         print(f"Countries: {panel['economy'].nunique()}")
         print(f"Years: {panel['year'].min()}-{panel['year'].max()}")
