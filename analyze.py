@@ -104,7 +104,7 @@ def main():
     X_train, X_test, y_train, y_test, feature_info = load_data()
 
     # Apply feature engineering on DataFrames before pipeline
-    DROP_HIGH_MISSING = ["gini_index"]
+    DROP_HIGH_MISSING = ["gini_index", "education_expenditure"]
     X_train_eng = engineer_features(X_train, drop_cols=DROP_HIGH_MISSING)
     X_test_eng = engineer_features(X_test, drop_cols=DROP_HIGH_MISSING)
 
@@ -127,7 +127,7 @@ def main():
     print(f"n_features:       {n_features}")
     print(f"compute_seconds:  {t_end - t_start:.1f}")
     print(f"estimator:        {ESTIMATOR}")
-    print(f"description:      drop gini + feature eng")
+    print(f"description:      drop gini + education_expend + feature eng")
 
 
 if __name__ == "__main__":
