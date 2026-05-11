@@ -46,7 +46,13 @@ def engineer_features(X):
         if col in X.columns:
             X[f"log_{col}"] = np.log1p(np.abs(X[col]))
 
-    # Interaction terms from growth theory
+    # Squared terms for key variables (capturing nonlinear effects)
+    sq_cols = ["inflation_gdp", "fdi_net_inflow", "gov_expenditure"]
+    for col in sq_cols:
+        if col in X.columns:
+            X[f"{col}_sq"] = X[col] ** 2
+
+    # More interaction terms from growth theory
     if "gross_capital_formation" in X.columns and "education_expenditure" in X.columns:
         X["investment_x_education"] = X["gross_capital_formation"] * X["education_expenditure"]
     if "trade_openness" in X.columns and "fdi_net_inflow" in X.columns:
@@ -55,6 +61,12 @@ def engineer_features(X):
         X["urban_x_internet"] = X["urban_population_pct"] * X["internet_users_pct"]
     if "industry_pct_gdp" in X.columns and "services_pct_gdp" in X.columns:
         X["industry_x_services"] = X["industry_pct_gdp"] * X["services_pct_gdp"]
+    if "life_expectancy" in X.columns and "education_expenditure" in X.columns:
+        X["health_x_education"] = X["life_expectancy"] * X["education_expenditure"]
+    if "access_electricity_pct" in X.columns and "internet_users_pct" in X.columns:
+        X["infra_x_digital"] = X["access_electricity_pct"] * X["internet_users_pct"]
+    if "agriculture_pct_gdp" in X.columns and "exports_pct_gdp" in X.columns:
+        X["agri_x_exports"] = X["agriculture_pct_gdp"] * X["exports_pct_gdp"]
 
     return X
 
@@ -110,7 +122,7 @@ def main():
     print(f"n_features:       {n_features}")
     print(f"compute_seconds:  {t_end - t_start:.1f}")
     print(f"estimator:        {ESTIMATOR}")
-    print(f"description:      elasticnet + log transforms + interaction terms")
+    print(f"description:      elasticnet + log + squared + more interactions (30 feats)")
 
 
 if __name__ == "__main__":
