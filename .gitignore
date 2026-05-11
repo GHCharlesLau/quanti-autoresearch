@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Virtual environment
+.venv/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Runtime artifacts
+run.log
+
+# Data cache (downloaded WDI data — too large for git)
+*.csv
+!quanti-autoresearch/**/*.csv
+
+# UV
+.python-version

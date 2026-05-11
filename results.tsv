@@ -1,0 +1,17 @@
+commit	test_rmse	test_r2	n_features	status	description
+8a8f6ce	4.191708	0.100176	16	keep	baseline ridge regression with all WDI features
+bc2642d	4.227990	0.000000	16	discard	lasso alpha=0.1 for feature selection
+73482f7	4.191765	0.100152	16	discard	ridge alpha=0.1 lighter regularization
+b0cdc1b	4.187585	0.101946	16	keep	elasticnet alpha=0.01 l1_ratio=0.5
+ad42b52	4.512563	-0.042850	16	discard	random forest n=200 max_depth=10
+4947751	4.414252	0.002094	16	discard	gradient boosting n=300 depth=3 lr=0.05
+23a14ab	0.000000	0.000000	0	crash	elasticnet + log transforms + interaction terms (FunctionTransformer bug)
+18c3e18	4.165853	0.111243	23	keep	elasticnet + log transforms + interaction terms
+1f787b3	4.146989	0.119273	29	keep	elasticnet + log + squared + more interactions (30 feats)
+55ec6e2	4.175239	0.107233	29	discard	KNN imputation k=5 with feature engineering
+97382fb	4.150727	0.117685	29	discard	elasticnet alpha=0.005 l1=0.3 + feature eng
+d5f4637	4.143742	0.120652	28	keep	drop gini_index (simplification win) + feature eng
+ad63cb7	4.123289	0.129311	25	keep	drop gini + education_expend (simplification win)
+a31b544	4.153804	0.116376	23	discard	drop gov_expenditure (too aggressive)
+1fe6f5c	4.159813	0.113818	25	discard	winsorize target (1/99 pct)
+517633b	4.126780	0.127836	25	discard	elasticnet CV 5-fold (alpha=0.0048 l1=0.10)
