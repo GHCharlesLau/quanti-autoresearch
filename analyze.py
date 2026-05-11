@@ -1,6 +1,5 @@
 """
 quanti-autoresearch analysis script.
-The agent modifies this file to experiment with different specifications.
 
 Usage:
     uv run analyze.py
@@ -28,23 +27,44 @@ from prepare import (
 ESTIMATOR = "elasticnet"
 REGULARIZATION_ALPHA = 0.01
 L1_RATIO = 0.5
-FEATURE_SUBSET = None
 SCALE_FEATURES = True
 IMPUTE_STRATEGY = "median"
 MAX_ITER = 10000
 
 # ---------------------------------------------------------------------------
-# Feature Engineering and Estimation
+# Feature Engineering (applied before pipeline on DataFrames)
 # ---------------------------------------------------------------------------
 
-def build_pipeline():
-    """Build the sklearn pipeline."""
-    info = get_feature_info()
-    feature_cols = info["all_features"]
+def engineer_features(X):
+    """Add log transforms and interaction terms to a DataFrame."""
+    X = X.copy()
 
-    if FEATURE_SUBSET is not None:
-        feature_cols = [c for c in feature_cols if c in FEATURE_SUBSET]
+    # Log transforms for positive-valued features
+    log_cols = ["population_total", "life_expectancy",
+                "gross_capital_formation", "trade_openness", "fdi_net_inflow"]
+    for col in log_cols:
+        if col in X.columns:
+            X[f"log_{col}"] = np.log1p(np.abs(X[col]))
 
+    # Interaction terms from growth theory
+    if "gross_capital_formation" in X.columns and "education_expenditure" in X.columns:
+        X["investment_x_education"] = X["gross_capital_formation"] * X["education_expenditure"]
+    if "trade_openness" in X.columns and "fdi_net_inflow" in X.columns:
+        X["trade_x_fdi"] = X["trade_openness"] * X["fdi_net_inflow"]
+    if "urban_population_pct" in X.columns and "internet_users_pct" in X.columns:
+        X["urban_x_internet"] = X["urban_population_pct"] * X["internet_users_pct"]
+    if "industry_pct_gdp" in X.columns and "services_pct_gdp" in X.columns:
+        X["industry_x_services"] = X["industry_pct_gdp"] * X["services_pct_gdp"]
+
+    return X
+
+
+# ---------------------------------------------------------------------------
+# Estimation
+# ---------------------------------------------------------------------------
+
+def build_pipeline(n_features_in):
+    """Build the sklearn pipeline (operates on numpy arrays after engineering)."""
     steps = []
     steps.append(("imputer", SimpleImputer(strategy=IMPUTE_STRATEGY)))
     if SCALE_FEATURES:
@@ -55,8 +75,7 @@ def build_pipeline():
         random_state=RANDOM_SEED,
         max_iter=MAX_ITER,
     )))
-
-    return Pipeline(steps), feature_cols
+    return Pipeline(steps)
 
 
 # ---------------------------------------------------------------------------
@@ -68,17 +87,19 @@ def main():
 
     X_train, X_test, y_train, y_test, feature_info = load_data()
 
-    pipe, feature_cols = build_pipeline()
-    X_train_sel = X_train[feature_cols]
-    X_test_sel = X_test[feature_cols]
+    # Apply feature engineering on DataFrames before pipeline
+    X_train_eng = engineer_features(X_train)
+    X_test_eng = engineer_features(X_test)
+
+    pipe = build_pipeline(X_train_eng.shape[1])
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        pipe.fit(X_train_sel, y_train)
-    y_pred = pipe.predict(X_test_sel)
+        pipe.fit(X_train_eng, y_train)
+    y_pred = pipe.predict(X_test_eng)
 
     metrics = evaluate_prediction(y_test, y_pred)
-    n_features = len(feature_cols)
+    n_features = X_train_eng.shape[1]
 
     t_end = time.time()
 
@@ -89,7 +110,7 @@ def main():
     print(f"n_features:       {n_features}")
     print(f"compute_seconds:  {t_end - t_start:.1f}")
     print(f"estimator:        {ESTIMATOR}")
-    print(f"description:      elasticnet alpha=0.01 l1_ratio=0.5")
+    print(f"description:      elasticnet + log transforms + interaction terms")
 
 
 if __name__ == "__main__":
