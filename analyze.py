@@ -35,9 +35,13 @@ MAX_ITER = 10000
 # Feature Engineering (applied before pipeline on DataFrames)
 # ---------------------------------------------------------------------------
 
-def engineer_features(X):
-    """Add log transforms and interaction terms to a DataFrame."""
+def engineer_features(X, drop_cols=None):
+    """Add log transforms, squared terms, and interaction terms."""
     X = X.copy()
+
+    # Drop high-missingness features
+    if drop_cols:
+        X = X.drop(columns=[c for c in drop_cols if c in X.columns], errors="ignore")
 
     # Log transforms for positive-valued features
     log_cols = ["population_total", "life_expectancy",
@@ -100,8 +104,9 @@ def main():
     X_train, X_test, y_train, y_test, feature_info = load_data()
 
     # Apply feature engineering on DataFrames before pipeline
-    X_train_eng = engineer_features(X_train)
-    X_test_eng = engineer_features(X_test)
+    DROP_HIGH_MISSING = ["gini_index"]
+    X_train_eng = engineer_features(X_train, drop_cols=DROP_HIGH_MISSING)
+    X_test_eng = engineer_features(X_test, drop_cols=DROP_HIGH_MISSING)
 
     pipe = build_pipeline(X_train_eng.shape[1])
 
@@ -122,7 +127,7 @@ def main():
     print(f"n_features:       {n_features}")
     print(f"compute_seconds:  {t_end - t_start:.1f}")
     print(f"estimator:        {ESTIMATOR}")
-    print(f"description:      elasticnet + log + squared + more interactions (30 feats)")
+    print(f"description:      drop gini + feature eng")
 
 
 if __name__ == "__main__":
