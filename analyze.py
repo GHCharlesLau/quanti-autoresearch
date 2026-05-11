@@ -11,7 +11,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import ElasticNet
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.impute import SimpleImputer
@@ -22,12 +22,13 @@ from prepare import (
 )
 
 # ---------------------------------------------------------------------------
-# Configuration (the agent edits these and the code below)
+# Configuration
 # ---------------------------------------------------------------------------
 
-ESTIMATOR = "ridge"
-REGULARIZATION_ALPHA = 1.0
-FEATURE_SUBSET = None  # None = all features; or list of column names
+ESTIMATOR = "elasticnet"
+REGULARIZATION_ALPHA = 0.01
+L1_RATIO = 0.5
+FEATURE_SUBSET = None
 SCALE_FEATURES = True
 IMPUTE_STRATEGY = "median"
 MAX_ITER = 10000
@@ -37,7 +38,7 @@ MAX_ITER = 10000
 # ---------------------------------------------------------------------------
 
 def build_pipeline():
-    """Build the sklearn pipeline. The agent modifies this function."""
+    """Build the sklearn pipeline."""
     info = get_feature_info()
     feature_cols = info["all_features"]
 
@@ -45,17 +46,12 @@ def build_pipeline():
         feature_cols = [c for c in feature_cols if c in FEATURE_SUBSET]
 
     steps = []
-
-    # Imputation
     steps.append(("imputer", SimpleImputer(strategy=IMPUTE_STRATEGY)))
-
-    # Scaling
     if SCALE_FEATURES:
         steps.append(("scaler", StandardScaler()))
-
-    # Estimator
-    steps.append(("estimator", Ridge(
+    steps.append(("estimator", ElasticNet(
         alpha=REGULARIZATION_ALPHA,
+        l1_ratio=L1_RATIO,
         random_state=RANDOM_SEED,
         max_iter=MAX_ITER,
     )))
@@ -73,26 +69,19 @@ def main():
     X_train, X_test, y_train, y_test, feature_info = load_data()
 
     pipe, feature_cols = build_pipeline()
-
-    # Select feature columns
     X_train_sel = X_train[feature_cols]
     X_test_sel = X_test[feature_cols]
 
-    # Fit and predict
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         pipe.fit(X_train_sel, y_train)
     y_pred = pipe.predict(X_test_sel)
 
-    # Evaluate
     metrics = evaluate_prediction(y_test, y_pred)
-
-    # Count effective features (non-NaN after imputation)
     n_features = len(feature_cols)
 
     t_end = time.time()
 
-    # Print results in greppable format (DO NOT change this format)
     print("---")
     print(f"test_rmse:        {metrics['test_rmse']:.6f}")
     print(f"test_r2:          {metrics['test_r2']:.6f}")
@@ -100,7 +89,7 @@ def main():
     print(f"n_features:       {n_features}")
     print(f"compute_seconds:  {t_end - t_start:.1f}")
     print(f"estimator:        {ESTIMATOR}")
-    print(f"description:      baseline ridge regression with all WDI features")
+    print(f"description:      elasticnet alpha=0.01 l1_ratio=0.5")
 
 
 if __name__ == "__main__":
